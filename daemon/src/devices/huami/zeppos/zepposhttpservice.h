@@ -2,6 +2,11 @@
 #define ZEPPOSHTTPSERVICE_H
 
 #include "abstractzepposservice.h"
+#include "zepposweatherhandler.h"
+
+#include <QDateTime>
+#include <QMap>
+#include <QUrl>
 
 class ZeppOsHttpService : public AbstractZeppOsService {
 public:
@@ -32,8 +37,10 @@ private:
      */
     QMap<QString, QUrl> urlToLocalFile;
     QMap<QString, Callback*> urlDownloadCallbacks;
+    QDateTime m_lastWeatherRequest;
 
     void handleUrlRequest(int requestId, const QString& method, const QString& urlString);
+    ZeppOsWeatherHandler::Response handleWeatherRequest(const QUrl& url);
     void handleRawDownloadRequest(int requestId, const QString& urlString);
     void onRawDownloadFinish(int requestId, bool success);
     void replyHttpNoInternet(int requestId);

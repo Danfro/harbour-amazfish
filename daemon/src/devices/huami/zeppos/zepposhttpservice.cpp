@@ -1,6 +1,9 @@
 #include "zepposhttpservice.h"
+#include "huami/zepposdevice.h"
 #include "typeconversion.h"
+#include "weather/currentweather.h"
 #include <QUrl>
+#include <QUrlQuery>
 
 ZeppOsHttpService::ZeppOsHttpService(ZeppOSDevice* device)
     : AbstractZeppOsService(device, true)
@@ -125,8 +128,9 @@ void ZeppOsHttpService::handleUrlRequest(int requestId, const QString& method, c
         statusCode = 200;
         // response = ZeppOsWeatherHandlerV6.handleHttpRequest(path, query);
     } else if (path.startsWith("/weather/")) {
-        statusCode = 200;
-        // response = ZeppOsWeatherHandlerV6.handleHttpRequest(path, query);
+        const ZeppOsWeatherHandler::Response weatherResponse = handleWeatherRequest(url);
+        statusCode = weatherResponse.httpStatus;
+        response = weatherResponse.body;
     } else if ((host == "api-mifit.huami.com") && path.startsWith("/apps/")) {
         statusCode = 200;
         // response = HttpAppsSettingsHandler.handleHttpRequest(path, query);
@@ -140,6 +144,22 @@ void ZeppOsHttpService::handleUrlRequest(int requestId, const QString& method, c
     } else {
         replyHttpNoInternet(requestId);
     }
+}
+
+ZeppOsWeatherHandler::Response ZeppOsHttpService::handleWeatherRequest(const QUrl& url)
+{
+    const CurrentWeather* weather = m_device->weather();
+
+    if (!weather || weather->dateTime() == 0) {
+        // No data yet: ask for it, but only once a minute because the watch sends several requests in a row
+        const QDateTime now = QDateTime::currentDateTime();
+        if (!m_lastWeatherRequest.isValid() || m_lastWeatherRequest.secsTo(now) >= 60) {
+            m_lastWeatherRequest = now;
+            emit m_device->weatherRequested();
+        }
+    }
+
+    return ZeppOsWeatherHandler::handleHttpRequest(url.path(), QUrlQuery(url), weather);
 }
 
 void ZeppOsHttpService::handleRawDownloadRequest(int requestId, const QString& urlString)

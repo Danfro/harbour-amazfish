@@ -182,9 +182,15 @@ void ZeppOSDevice::applyDeviceSetting(Amazfish::Settings s)
 
 void ZeppOSDevice::sendWeather(CurrentWeather* weather)
 {
+    m_weather = weather;
     if (m_supportedServices.end() != m_supportedServices.find(m_weatherService->endpoint())) {
         m_weatherService->sendWeather(weather);
     }
+}
+
+const CurrentWeather* ZeppOSDevice::weather() const
+{
+    return m_weather;
 }
 
 void ZeppOSDevice::writeToChunked2021(short endpoint, QByteArray data, bool encryptIgnored)
