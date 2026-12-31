@@ -345,7 +345,8 @@ void ZeppOSDevice::initialise()
         mi->enableNotification(MiBandService::UUID_CHARACTERISTIC_MIBAND_2021_CHUNKED_CHAR_READ);
         mi->enableNotification(MiBandService::UUID_CHARACTERISTIC_MIBAND_CHUNKED_TRANSFER);
 
-        m_encoder = new Huami2021ChunkedEncoder(mi->characteristic(MiBandService::UUID_CHARACTERISTIC_MIBAND_2021_CHUNKED_CHAR_WRITE), true);
+        // The watch sends 244 byte chunks, so the link MTU is at least 247
+        m_encoder = new Huami2021ChunkedEncoder(mi->characteristic(MiBandService::UUID_CHARACTERISTIC_MIBAND_2021_CHUNKED_CHAR_WRITE), true, 247);
         m_decoder = new Huami2021ChunkedDecoder(this, true);
 
         mi->setHuami2021ChunkedDecoder(m_decoder);
