@@ -78,7 +78,7 @@ void Huami2021ChunkedEncoder::write(short type, QByteArray data, bool extendedFl
         if (encrypt) {
             flags |= 0x08;
         }
-        if (count == 0) {
+        if (remaining == data.length()) { // not count == 0: count starts again at 0 after 256 chunks
             flags |= 0x01;
             int i = 4;
             if (extendedFlags) {
