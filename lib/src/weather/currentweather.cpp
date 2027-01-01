@@ -66,9 +66,6 @@ qreal CurrentWeather::temperature() const
 
 void CurrentWeather::refresh()
 {
-
-    clear();
-
     if (!m_city) {
         qDebug() << Q_FUNC_INFO << "No city set!";
         return;
@@ -79,15 +76,6 @@ void CurrentWeather::refresh()
     QVariantMap arguments;
     arguments.insert(QLatin1String("id"), m_city->identifier());
     request(QLatin1String("weather"), arguments);
-}
-
-void CurrentWeather::clear()
-{
-    m_temperature = 0;
-    m_weatherCode = 0;
-    m_minTemperature = 0;
-    m_maxTemperature = 0;
-    m_description = "";
 }
 
 void CurrentWeather::handleCurrent(const QByteArray &reply)

@@ -201,7 +201,6 @@ private:
     Q_SLOT void slotFinishedForecast();
 
     void request(const QString &connection, const QVariantMap &arguments);
-    virtual void clear();
 
     QNetworkAccessManager *network = nullptr;
     QNetworkReply *m_reply = nullptr;
