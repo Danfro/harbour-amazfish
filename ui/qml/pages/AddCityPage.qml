@@ -84,13 +84,16 @@ PagePL {
 
         }
 
-        // The licence of the data (CC BY 4.0) asks for this link
+        // The licence of the data (CC BY 4.0) asks for these links
         LabelPL {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.leftMargin: styler.themePaddingLarge
             anchors.rightMargin: styler.themePaddingLarge
-            text: qsTr("Weather data by %1").arg("<a href=\"https://open-meteo.com/\">Open-Meteo.com</a>")
+            text: qsTr("Weather data by %1, places by %2")
+                .arg("<a href=\"https://open-meteo.com/\">Open-Meteo.com</a>")
+                .arg("<a href=\"https://www.geonames.org/\">GeoNames</a>")
+            wrapMode: Text.WordWrap
             font.pixelSize: styler.themeFontSizeSmall
             onLinkActivated: Qt.openUrlExternally(link)
         }

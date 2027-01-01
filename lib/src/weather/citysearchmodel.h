@@ -32,7 +32,6 @@
 #ifndef CITYSEARCHMODEL_H
 #define CITYSEARCHMODEL_H
 
-#include <QtCore/QSet>
 #include <QAbstractListModel>
 
 class QNetworkReply;
@@ -76,27 +75,16 @@ signals:
     
 protected:
     void clear();
-    bool checkValidity(const QString &connection, const QVariantMap &arguments);
 private:    
-    void request(const QString &connection, const QVariantMap &arguments);
+    void request(const QString &name);
     void setStatus(Status status);
     Q_SLOT void slotFinished();
     Status handleFinished(const QByteArray &reply);
     
     QList<CityItem *> m_cities;
-    QList<CityItem *> m_resolvingCities;
-    QMap<QString, CityItem *> m_resolvingCitiesMap;
-    QSet<QNetworkReply *> m_resolvingReplies;
     QNetworkAccessManager *network = nullptr;
     QNetworkReply *m_reply = nullptr;
-    
-    
-    //static QString unitString(Unit unit);
     Status m_status = Idle;
-    QString m_language;
-    //Unit m_unit;
-private slots:
-    void slotStateResolverFinished();
 };
 
 #endif // CITYSEARCHMODEL_H

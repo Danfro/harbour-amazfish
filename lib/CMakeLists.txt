@@ -30,7 +30,6 @@ set(SOURCES
 )
 
 set(HEADERS
-    ./src/weather/apikey.h
     ./src/weather/city.h
     ./src/weather/citymanager.h
     ./src/weather/citysearchmodel.h

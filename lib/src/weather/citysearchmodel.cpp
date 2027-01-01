@@ -30,13 +30,13 @@
  */ 
 
 #include "citysearchmodel.h"
-#include "apikey.h"
 
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonObject>
 #include <QtCore/QJsonValue>
 #include <QtCore/QDebug>
+#include <QtCore/QLocale>
 #include <QtCore/QUrl>
 #include <QtCore/QUrlQuery>
 #include <QtNetwork/QNetworkAccessManager>
@@ -105,9 +105,7 @@ QVariant CitySearchModel::data(const QModelIndex &index, int role) const
 
 void CitySearchModel::search(const QString &city)
 {
-    QVariantMap arguments;
-    arguments.insert(QLatin1String("q"), city.trimmed());
-    request(QLatin1String("find"), arguments);
+    request(city.trimmed());
 }
 
 QHash<int, QByteArray> CitySearchModel::roleNames() const
@@ -125,9 +123,6 @@ QHash<int, QByteArray> CitySearchModel::roleNames() const
 
 void CitySearchModel::clear()
 {
-    m_resolvingReplies.clear();
-    m_resolvingCitiesMap.clear();
-
     if (!m_cities.isEmpty()) {
         beginRemoveRows(QModelIndex(), 0, m_cities.count() - 1);
         qDeleteAll(m_cities);
@@ -136,126 +131,38 @@ void CitySearchModel::clear()
     }
 }
 
-bool CitySearchModel::checkValidity(const QString &connection, const QVariantMap &arguments)
-{
-    Q_UNUSED(connection)
-    if (arguments.value(QLatin1String("q")).toString().isEmpty()) {
-        return false;
-    }
-    return true;
-}
-
 CitySearchModel::Status CitySearchModel::handleFinished(const QByteArray &reply)
 {
     QJsonDocument document = QJsonDocument::fromJson(reply);
-    if (document.isNull()) {
+    if (!document.isObject()) {
         return Error;
     }
 
-    QJsonArray list = document.object().value(QLatin1String("list")).toArray();
-    qDeleteAll(m_resolvingCities);
-    m_resolvingCities.clear();
-    m_resolvingCitiesMap.clear();
-
-    foreach (const QJsonValue &value, list) {
-        QJsonObject cityJson = value.toObject();
-        QJsonObject coordinatesJson = cityJson.value(QLatin1String("coord")).toObject();
-        CityItem *city = new CityItem;
-        city->id = cityJson.value(QLatin1String("id")).toVariant().toString();
-        city->name = cityJson.value(QLatin1String("name")).toString();
-        city->lat = coordinatesJson.value(QLatin1String("lat")).toDouble();
-        city->lon = coordinatesJson.value(QLatin1String("lon")).toDouble();
-
-        // Create state resolving request
-        //QUrl url ("http://open.mapquestapi.com/nominatim/v1/reverse");
-        QUrl url ("https://nominatim.openstreetmap.org/reverse.php");
-            
-        QUrlQuery query;
-        query.addQueryItem(QLatin1String("format"), QLatin1String("json"));
-        query.addQueryItem(QLatin1String("zoom"), QLatin1String("6"));
-        query.addQueryItem(QLatin1String("lat"), QString::number(city->lat));
-        query.addQueryItem(QLatin1String("lon"), QString::number(city->lon));
-        query.addQueryItem(QLatin1String("email"), QLatin1String("amazfish@piggz.co.uk"));
-        
-        url.setQuery(query);
-
-        qDebug() << url;
-        
-        QNetworkReply *rep = network->get(QNetworkRequest(url));
-        rep->setProperty("id", city->id);
-        connect(rep, SIGNAL(finished()), this, SLOT(slotStateResolverFinished()));
-
-        // Add to the resolving
-        m_resolvingCities.append(city);
-        m_resolvingCitiesMap.insert(city->id, city);
-    }
-
-    if (m_resolvingCities.isEmpty()) {
+    // Without a match there is no "results" in the reply
+    const QJsonArray results = document.object().value(QLatin1String("results")).toArray();
+    if (results.isEmpty()) {
         return Idle;
-    } else {
-        return Loading;
     }
+
+    beginInsertRows(QModelIndex(), 0, results.count() - 1);
+    foreach (const QJsonValue &value, results) {
+        const QJsonObject cityJson = value.toObject();
+        CityItem *city = new CityItem;
+        city->id = QString::number(cityJson.value(QLatin1String("id")).toVariant().toLongLong());
+        city->name = cityJson.value(QLatin1String("name")).toString();
+        city->state = cityJson.value(QLatin1String("admin1")).toString();
+        city->country = cityJson.value(QLatin1String("country")).toString();
+        city->countryCode = cityJson.value(QLatin1String("country_code")).toString().toLower();
+        city->lat = cityJson.value(QLatin1String("latitude")).toDouble();
+        city->lon = cityJson.value(QLatin1String("longitude")).toDouble();
+        m_cities.append(city);
+    }
+    endInsertRows();
+
+    return Idle;
 }
 
-void CitySearchModel::slotStateResolverFinished()
-{
-    QNetworkReply *reply = qobject_cast<QNetworkReply *>(sender());
-    if (!reply) {
-        return;
-    }
-
-    if (!reply->property("id").isValid()) {
-        reply->deleteLater();
-        m_resolvingReplies.remove(reply);
-        return;
-    }
-
-    QString id = reply->property("id").toString();
-
-    QByteArray doc = reply->readAll();
-    QJsonDocument result = QJsonDocument::fromJson(doc);
-    
-    qDebug() << doc;
-    
-    reply->deleteLater();
-    m_resolvingReplies.remove(reply);
-
-    if (!m_resolvingCitiesMap.contains(id)) {
-        return;
-    }
-
-    QJsonObject address = result.object().value(QLatin1String("address")).toObject();
-
-    CityItem *city = m_resolvingCitiesMap.value(id);
-    city->state = address.value(QLatin1String("state")).toString();
-    city->country = address.value(QLatin1String("country")).toString();
-    city->countryCode = address.value(QLatin1String("country_code")).toString();
-    m_resolvingCitiesMap.remove(id);
-
-    if (city->name.isEmpty()) {
-        QString cityName = address.value(QLatin1String("city")).toString();
-        QString townName = address.value(QLatin1String("town")).toString();
-        QString villageName = address.value(QLatin1String("village")).toString();
-
-        if (!cityName.isEmpty()) {
-            city->name = cityName;
-        } else if (!townName.isEmpty()) {
-            city->name = townName;
-        } else {
-            city->name = villageName;
-        }
-    }
-
-    if (m_resolvingCitiesMap.isEmpty()) {
-        beginInsertRows(QModelIndex(), 0, m_resolvingCities.count() - 1);
-        m_cities = m_resolvingCities;
-        m_resolvingCities.clear();
-        endInsertRows();
-        setStatus(Idle);
-    }
-}
-
-void CitySearchModel::request(const QString &connection, const QVariantMap &arguments)
+void CitySearchModel::request(const QString &name)
 {
     if (m_reply) {
         m_reply->disconnect();
@@ -265,22 +172,17 @@ void CitySearchModel::request(const QString &connection, const QVariantMap &argu
     }
 
     clear();
-    if (!checkValidity(connection, arguments)) {
+    if (name.isEmpty()) {
+        setStatus(Idle);
         return;
     }
 
-    QUrl url(QString(QLatin1String("https://api.openweathermap.org/data/2.5/%1")).arg(connection));
     QUrlQuery query;
-    auto end = arguments.cend();
-    for (auto it = arguments.cbegin(); it != end; ++it)
-    {
-        query.addQueryItem(it.key(), it.value().toString());
-    }
+    query.addQueryItem(QLatin1String("name"), QString::fromLatin1(QUrl::toPercentEncoding(name)));
+    query.addQueryItem(QLatin1String("count"), QLatin1String("20"));
+    query.addQueryItem(QLatin1String("language"), QLocale().name().section(QLatin1Char('_'), 0, 0));
 
-    query.addQueryItem(QLatin1String("APPID"), API_KEY);
-    query.addQueryItem(QLatin1String("mode"), QLatin1String("json"));
-    query.addQueryItem(QLatin1String("lang"), m_language);
-    //query.addQueryItem(QLatin1String("units"), unitString(m_unit));
+    QUrl url(QLatin1String("https://geocoding-api.open-meteo.com/v1/search"));
     url.setQuery(query);
 
     m_reply = network->get(QNetworkRequest(url));
