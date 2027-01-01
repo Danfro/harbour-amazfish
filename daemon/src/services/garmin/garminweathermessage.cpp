@@ -154,10 +154,9 @@ GarminWeatherHour hourlyRecord(const CurrentWeather* weather, qlonglong at)
 }
 }
 
-// The API answers the forecast every 3 hours, while the watch wants one record
-// per hour and rejects a gap: on a vivoactive 3 a step of 3 hours shows a red
-// exclamation mark. So most of these records are made up here from the two
-// real entries around them.
+// The watch wants one record per hour and rejects a gap: on a vivoactive 3 a
+// step of 3 hours shows a red exclamation mark. So each record is made up here
+// from the two forecast entries around it.
 // The condition and the wind direction come from the nearer entry.
 // Interpolating degrees would take 350 to 10 through 180.
 CurrentWeather::Hour GarminWeatherMessage::interpolatedHour(const CurrentWeather* weather, qlonglong at)
@@ -226,7 +225,7 @@ FitWeatherFrames GarminWeatherMessage::encodeWeather(const CurrentWeather* weath
         }
     }
 
-    // OpenWeather reports no precipitation probability for current conditions.
+    // CurrentWeather has no precipitation probability for current conditions.
     // The first hourly record has one, so reuse it instead of guessing.
     if (!snapshot.hours.isEmpty()) {
         snapshot.precipitationProbabilityPercent = snapshot.hours.first().precipitationProbabilityPercent;
@@ -234,7 +233,7 @@ FitWeatherFrames GarminWeatherMessage::encodeWeather(const CurrentWeather* weath
 
     // Today also gets a daily record: the forecast list starts tomorrow, so
     // nothing else describes today. Today's precipitation probability stays
-    // unknown, since OpenWeather reports none for current conditions.
+    // unknown, since CurrentWeather has none for current conditions.
     GarminWeatherDay today;
     today.dayOfWeek = QDate::currentDate().dayOfWeek() % 7; // FIT: Sunday = 0
     today.minTempC = snapshot.minTempC;
@@ -260,10 +259,9 @@ FitWeatherFrames GarminWeatherMessage::encodeWeather(const CurrentWeather* weath
         // 0. Keep the wiring so the value lands once the API parse fills it.
         day.windDirectionDeg = f.windDirection();
         day.conditionCode = fitConditionCode(f.weatherCode());
-        // Forecast::precipProbability() is a fraction, and CurrentWeather only
-        // fills it, the humidity and the condition when the API had an entry
-        // around midday. Without such an entry dateTime() is still 0, so report
-        // the probability as unknown instead of claiming it will not rain.
+        // Forecast::precipProbability() is a fraction. Without forecast data
+        // dateTime() is 0, so report the probability as unknown instead of
+        // claiming it will not rain.
         if (f.dateTime() > 0) {
             day.precipitationProbabilityPercent = qRound(f.precipProbability() * 100.0);
         }

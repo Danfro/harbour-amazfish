@@ -283,7 +283,7 @@ QString hourlyJson(const CurrentWeather *w, int hours)
         qreal direction = w->windDeg();
         qreal speed = w->windSpeed();
 
-        // The API only has 3 hour steps: take the step this hour is in and interpolate the temperature
+        // Take the forecast step this hour is in and interpolate the temperature
         if (w->hourCount() > 0) {
             int slot = -1;
             for (int h = 0; h < w->hourCount() && w->hour(h).dateTime() <= ts; ++h) {

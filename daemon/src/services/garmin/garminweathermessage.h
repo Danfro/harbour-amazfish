@@ -26,7 +26,7 @@ public:
     // when there is nothing usable, so the caller can skip the exchange.
     static FitWeatherFrames encodeWeather(const CurrentWeather* weather);
 
-    // One hour promoted from the 3-hour API entries, with the values the API
+    // One hour made from the forecast entries, with the values the API
     // reported: Kelvin, probability as a fraction, OWM condition id. Shared by
     // the FIT encoder here and the HTTP weather answers in garminweatherjson.
     static CurrentWeather::Hour interpolatedHour(const CurrentWeather* weather, qlonglong at);

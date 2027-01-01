@@ -30,10 +30,8 @@
  */
 
 #include "currentweather.h"
-#include "apikey.h"
 
 #include <QtCore/QDebug>
-#include <QtCore/QTime>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonObject>
@@ -42,6 +40,91 @@
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkReply>
 #include <QtNetwork/QNetworkRequest>
+
+namespace {
+
+const double KELVIN = 273.15;
+const int FORECAST_DAYS = 7; // with today
+
+struct Condition {
+    int code; // OpenWeatherMap condition code
+    const char *icon; // OpenWeatherMap icon without the day or night letter
+    const char *description;
+};
+
+// Open-Meteo sends WMO codes: open-meteo.com/en/docs. The watches and the UI know the OpenWeatherMap codes and icons.
+Condition conditionFromWmo(int wmoCode)
+{
+    switch (wmoCode) {
+    case 0:
+        return { 800, "01", "clear sky" };
+    case 1:
+        return { 801, "02", "few clouds" };
+    case 2:
+        return { 802, "03", "scattered clouds" };
+    case 3:
+        return { 804, "04", "overcast clouds" };
+    case 45:
+    case 48: // rime fog
+        return { 741, "50", "fog" };
+    case 51:
+        return { 300, "09", "light drizzle" };
+    case 53:
+        return { 301, "09", "drizzle" };
+    case 55:
+        return { 302, "09", "heavy drizzle" };
+    case 56: // freezing drizzle
+    case 57:
+    case 66:
+    case 67:
+        return { 511, "13", "freezing rain" };
+    case 61:
+        return { 500, "10", "light rain" };
+    case 63:
+        return { 501, "10", "moderate rain" };
+    case 65:
+        return { 502, "10", "heavy rain" };
+    case 71:
+    case 77: // snow grains
+        return { 600, "13", "light snow" };
+    case 73:
+        return { 601, "13", "snow" };
+    case 75:
+        return { 602, "13", "heavy snow" };
+    case 80:
+        return { 520, "09", "light shower rain" };
+    case 81:
+        return { 521, "09", "shower rain" };
+    case 82:
+        return { 522, "09", "heavy shower rain" };
+    case 85:
+        return { 620, "13", "light shower snow" };
+    case 86:
+        return { 622, "13", "heavy shower snow" };
+    case 95:
+        return { 211, "11", "thunderstorm" };
+    case 96: // OpenWeatherMap has no thunderstorm with hail
+        return { 201, "11", "thunderstorm with hail" };
+    case 99:
+        return { 202, "11", "thunderstorm with heavy hail" };
+    default:
+        qDebug() << "Unknown WMO weather code" << wmoCode;
+        return { 0, "", "" };
+    }
+}
+
+QString iconName(const Condition &condition, bool isDay)
+{
+    const QString icon = QLatin1String(condition.icon);
+    return icon.isEmpty() ? icon : icon + QLatin1String(isDay ? "d" : "n");
+}
+
+uint8_t toUint8(double value)
+{
+    return static_cast<uint8_t>(qBound(0, qRound(value), 255));
+}
+
+} // namespace
 
 CurrentWeather::CurrentWeather(QObject *parent) :
     QObject(parent)
@@ -73,257 +156,173 @@ void CurrentWeather::refresh()
 
     qDebug() << Q_FUNC_INFO << "Refreshing weather " << m_city->name();
 
-    QVariantMap arguments;
-    arguments.insert(QLatin1String("id"), m_city->identifier());
-    request(QLatin1String("weather"), arguments);
+    request();
 }
 
-void CurrentWeather::handleCurrent(const QByteArray &reply)
-{
-    qDebug() << "Current weather data:\n" << reply;
-
-    QJsonDocument document = QJsonDocument::fromJson(reply);
-    if (document.isNull()) {
-        return;
-    }
-
-    QJsonObject object = document.object();
-
-    m_dateTime = object.value("dt").toVariant().toInt();
-
-    QJsonObject weather = object.value("weather").toArray().first().toObject();
-    m_weatherCode = weather.value("id").toVariant().toInt();
-    m_description = weather.value("description").toVariant().toString();
-    m_weatherIcon = weather.value("icon").toVariant().toString();
-//    qDebug() << "m_weatherCode = " << m_weatherCode <<     m_description  <<    m_weatherIcon ;
-
-    QJsonObject wind = object.value("wind").toObject();
-    m_windDeg = wind.value("deg").toVariant().toDouble();
-    m_windSpeed = wind.value("speed").toVariant().toDouble();
-//    qDebug() << "wind =  " << wind << " m_windDeg = " << m_windDeg << " m_windSpeed = " << m_windSpeed;
-
-    QJsonObject _clouds = object.value("clouds").toObject();
-    m_clouds = _clouds.value("all").toVariant().toInt();
-
-//    qDebug() << "clouds " << clouds << m_clouds;
-
-    QJsonObject main = object.value("main").toObject();
-    m_temperature = main.value("temp").toDouble();
-    m_minTemperature = main.value("temp_min").toDouble();
-    m_maxTemperature = main.value("temp_max").toDouble();
-    m_humidity = main.value("humidity").toDouble();
-
-//    qDebug() << "main " << main << m_temperature << m_minTemperature << m_maxTemperature << m_humidity;
-
-    QJsonObject sys = object.value("sys").toObject();
-    m_sunrise = sys.value("sunrise").toInt(0);
-    m_sunset = sys.value("sunset").toInt(0);
-}
-
-void CurrentWeather::handleForecast(const QByteArray &reply)
-{
-//    qDebug() << "Forecast weather data:\n" << reply;
-
-    QJsonDocument document = QJsonDocument::fromJson(reply);
-    if (document.isNull()) {
-        return;
-    }
-
-    m_forecasts.clear();
-    m_hours.clear();
-
-    QJsonObject object = document.object();
-    QJsonArray list = object.value("list").toArray();
-
-    QDate last_day = QDate::currentDate();
-
-    Forecast f;
-    f.setMaxTemperature(0);
-    f.setMinTemperature(500);
-    f.setWindMaxSpeed(0);
-    f.setWindMinSpeed(255);
-
-    qDebug() << object;
-    int total_rain = 0;
-    int total_snow = 0;
-
-    foreach (const QJsonValue & value, list) {
-        QJsonObject obj = value.toObject();
-
-        qlonglong dt = obj.value("dt").toVariant().toLongLong();
-
-        QDate d = QDateTime::fromMSecsSinceEpoch(dt * 1000L).date();
-        QTime t = QDateTime::fromMSecsSinceEpoch(dt * 1000L).time();
-
-        QJsonObject weather = obj.value("weather").toArray().first().toObject();
-
-        QString _weatherIcon = weather.value("icon").toVariant().toString();
-
-        int code = weather.value("id").toVariant().toInt();
-        double precipProbability = obj.value("pop").toVariant().toDouble();
-//        qDebug() << "precipProbability" << precipProbability;
-        QString desc = weather.value("description").toVariant().toString();
-
-        QJsonObject main = obj.value("main").toObject();
-        qreal min_temp = main.value("temp_min").toDouble();
-        qreal max_temp = main.value("temp_max").toDouble();
-        int wind_speed = 0;
-        if (obj.contains("rain")) {
-            QJsonObject rain = obj.value("rain").toObject();
-            total_rain += rain.value("3h").toDouble();
-        }
-        if (obj.contains("snow")) {
-            QJsonObject snow = obj.value("snow").toObject();
-            total_snow += snow.value("3h").toDouble();
-        }
-
-        if (obj.contains("wind")) {
-            QJsonObject wind = obj.value("wind").toObject();
-            wind_speed = wind.value("speed").toDouble();
-        }
-
-//        qDebug() << "Forecast on " << dt << d << t << min_temp << max_temp << desc << code << "Hour:" << t.hour();
-
-        Hour h;
-        h.setDateTime(dt);
-        h.setTemperature(main.value("temp").toDouble());
-        h.setHumidity(main.value("humidity").toInt());
-        h.setWindSpeed(obj.value("wind").toObject().value("speed").toDouble());
-        h.setWindDirection(obj.value("wind").toObject().value("deg").toDouble());
-        h.setPrecipProbability(precipProbability);
-        h.setWeatherCode(code);
-        m_hours << h;
-
-        if (d > last_day) {
-            if (last_day != QDate::currentDate()) {
-                f.setRainMMDay(total_rain);
-                f.setSnowMMDay(total_snow);
-                m_forecasts << f;
-            }
-            last_day = d;
-            f.setMaxTemperature(0);
-            f.setMinTemperature(500);
-            f.setWindMaxSpeed(0);
-            f.setWindMinSpeed(255);
-            total_rain = 0;
-            total_snow = 0;
-        }
-
-        if (t.hour() >=12 && t.hour() < 15) { //Set the general weather description for that around mid-day
-            qDebug() << "Midday "
-                << "dt = " << dt
-                << "desc = "  << desc
-                << "code = "  << code
-                << "icon = "  << _weatherIcon
-                << "pressure = "  << main.value("pressure").toDouble()
-                << "precipProbability = " << precipProbability;
-            f.setDateTime(dt);
-            f.setDescription(desc);
-            f.setWeatherCode(code);
-            f.setWeatherIcon(_weatherIcon);
-            f.setPressure(main.value("pressure").toDouble());
-            f.setHumidity(main.value("humidity").toDouble());
-            f.setPrecipProbability(precipProbability);
-        }
-        if (max_temp > f.maxTemperature()){
-            f.setMaxTemperature(max_temp);
-        }
-        if (min_temp < f.minTemperature()) {
-            f.setMinTemperature(min_temp);
-        }
-        if (wind_speed > f.windMaxSpeed()) {
-            f.setWindMaxSpeed(wind_speed);
-        }
-        if (wind_speed < f.windMinSpeed()) {
-            f.setWindMinSpeed(wind_speed);
-        }
-    }
-
-    m_forecasts << f;
-
-    foreach(const Forecast &fc, m_forecasts) {
-        qDebug() << fc;
-    }
-
-    emit ready();
-}
-
-void CurrentWeather::request(const QString &connection, const QVariantMap &arguments)
+void CurrentWeather::request()
 {
     if (m_reply) {
         m_reply->disconnect();
         m_reply->abort();
         m_reply->deleteLater();
-        m_reply = 0;
+        m_reply = nullptr;
     }
 
-    //    if (!checkValidity(connection, arguments)) {
-    //        return;
-    //    }
-
-    QUrl url(QString(QLatin1String("https://api.openweathermap.org/data/2.5/%1")).arg(connection));
     QUrlQuery query;
-    auto end = arguments.cend();
-    for (auto it = arguments.cbegin(); it != end; ++it)
-    {
-        query.addQueryItem(it.key(), it.value().toString());
-    }
+    query.addQueryItem(QLatin1String("latitude"), QString::number(double(m_city->latitude()), 'f', 4));
+    query.addQueryItem(QLatin1String("longitude"), QString::number(double(m_city->longitude()), 'f', 4));
+    query.addQueryItem(QLatin1String("timeformat"), QLatin1String("unixtime"));
+    query.addQueryItem(QLatin1String("timezone"), QLatin1String("auto")); // days start at midnight in the city
+    query.addQueryItem(QLatin1String("wind_speed_unit"), QLatin1String("ms"));
+    query.addQueryItem(QLatin1String("forecast_days"), QString::number(FORECAST_DAYS));
+    query.addQueryItem(QLatin1String("current"),
+                       QLatin1String("temperature_2m,relative_humidity_2m,is_day,weather_code,cloud_cover,"
+                                     "wind_speed_10m,wind_direction_10m"));
+    query.addQueryItem(QLatin1String("hourly"),
+                       QLatin1String("temperature_2m,relative_humidity_2m,precipitation_probability,weather_code,"
+                                     "wind_speed_10m,wind_direction_10m"));
+    query.addQueryItem(QLatin1String("daily"),
+                       QLatin1String("temperature_2m_min,temperature_2m_max,sunrise,sunset,rain_sum,showers_sum,"
+                                     "snowfall_sum,precipitation_probability_max,wind_speed_10m_min,"
+                                     "wind_speed_10m_max,relative_humidity_2m_mean,pressure_msl_mean,"
+                                     "cloud_cover_mean"));
 
-    query.addQueryItem(QLatin1String("APPID"), API_KEY);
-    query.addQueryItem(QLatin1String("mode"), QLatin1String("json"));
-    query.addQueryItem(QLatin1String("lang"), m_language);
-    //query.addQueryItem(QLatin1String("units"), unitString(m_unit));
+    QUrl url(QLatin1String("https://api.open-meteo.com/v1/forecast"));
     url.setQuery(query);
 
     m_reply = network->get(QNetworkRequest(url));
-
-    if (connection == "weather") {
-        connect(m_reply, &QNetworkReply::finished, this, &CurrentWeather::slotFinishedCurrent);
-    } else if (connection == "forecast") {
-        connect(m_reply, &QNetworkReply::finished, this, &CurrentWeather::slotFinishedForecast);
-    }
+    connect(m_reply, &QNetworkReply::finished, this, &CurrentWeather::slotFinished);
 }
 
-QString CurrentWeather::language() const
+void CurrentWeather::slotFinished()
 {
-    return m_language;
-}
+    const QNetworkReply::NetworkError error = m_reply->error();
+    const QByteArray reply = m_reply->readAll();
+    m_reply->deleteLater();
+    m_reply = nullptr;
 
-void CurrentWeather::setLanguage(const QString &l)
-{
-    m_language = l;
-}
-
-void CurrentWeather::slotFinishedCurrent()
-{
-    if (m_reply->error() != QNetworkReply::NoError) {
-        m_reply->deleteLater();
-        m_reply = 0;
+    if (error != QNetworkReply::NoError) {
+        // Not the error text: it has the url with the location
+        qDebug() << Q_FUNC_INFO << "Weather request failed:" << error;
         return;
     }
 
-    handleCurrent(m_reply->readAll());
-    m_reply->deleteLater();
-    m_reply = 0;
-
-    //Get forecast
-    QVariantMap arguments;
-    arguments.insert(QLatin1String("id"), m_city->identifier());
-
-    request(QLatin1String("forecast"), arguments);
-}
-
-void CurrentWeather::slotFinishedForecast()
-{
-    if (m_reply->error() != QNetworkReply::NoError) {
-        m_reply->deleteLater();
-        m_reply = 0;
+    if (!handleReply(reply)) {
+        qDebug() << Q_FUNC_INFO << "Unexpected weather data";
         return;
     }
 
-    handleForecast(m_reply->readAll());
-    m_reply->deleteLater();
-    m_reply = 0;
+    emit ready();
+}
+
+bool CurrentWeather::handleReply(const QByteArray &reply)
+{
+    const QJsonObject object = QJsonDocument::fromJson(reply).object();
+    const QJsonObject current = object.value("current").toObject();
+    const QJsonObject daily = object.value("daily").toObject();
+
+    if (!current.value("temperature_2m").isDouble() || daily.value("time").toArray().isEmpty()) {
+        return false;
+    }
+
+    m_dateTime = current.value("time").toVariant().toLongLong();
+    m_temperature = current.value("temperature_2m").toDouble() + KELVIN;
+    m_humidity = qRound(current.value("relative_humidity_2m").toDouble());
+    m_clouds = qRound(current.value("cloud_cover").toDouble());
+    m_windSpeed = current.value("wind_speed_10m").toDouble();
+    m_windDeg = current.value("wind_direction_10m").toDouble();
+
+    const Condition condition = conditionFromWmo(current.value("weather_code").toInt(-1));
+    m_weatherCode = condition.code;
+    m_description = QLatin1String(condition.description);
+    m_weatherIcon = iconName(condition, current.value("is_day").toInt(1) != 0);
+
+    const QJsonObject hourly = object.value("hourly").toObject();
+    handleHourly(hourly);
+    handleDaily(daily, hourly);
+    return true;
+}
+
+void CurrentWeather::handleHourly(const QJsonObject &hourly)
+{
+    const QJsonArray times = hourly.value("time").toArray();
+    const QJsonArray temperatures = hourly.value("temperature_2m").toArray();
+    const QJsonArray humidities = hourly.value("relative_humidity_2m").toArray();
+    const QJsonArray probabilities = hourly.value("precipitation_probability").toArray();
+    const QJsonArray codes = hourly.value("weather_code").toArray();
+    const QJsonArray windSpeeds = hourly.value("wind_speed_10m").toArray();
+    const QJsonArray windDirections = hourly.value("wind_direction_10m").toArray();
+
+    m_hours.clear();
+    for (int i = 0; i < times.size(); ++i) {
+        if (!temperatures.at(i).isDouble()) {
+            continue; // no data for this hour
+        }
+
+        Hour hour;
+        hour.setDateTime(times.at(i).toVariant().toLongLong());
+        hour.setTemperature(temperatures.at(i).toDouble() + KELVIN);
+        hour.setHumidity(qRound(humidities.at(i).toDouble()));
+        hour.setPrecipProbability(probabilities.at(i).toDouble() / 100.0);
+        hour.setWeatherCode(conditionFromWmo(codes.at(i).toInt(-1)).code);
+        hour.setWindSpeed(windSpeeds.at(i).toDouble());
+        hour.setWindDirection(windDirections.at(i).toDouble());
+        m_hours << hour;
+    }
+}
+
+void CurrentWeather::handleDaily(const QJsonObject &daily, const QJsonObject &hourly)
+{
+    const QJsonArray times = daily.value("time").toArray();
+    const QJsonArray minTemperatures = daily.value("temperature_2m_min").toArray();
+    const QJsonArray maxTemperatures = daily.value("temperature_2m_max").toArray();
+
+    // Entry 0 is today
+    m_minTemperature = minTemperatures.at(0).toDouble() + KELVIN;
+    m_maxTemperature = maxTemperatures.at(0).toDouble() + KELVIN;
+    m_sunrise = daily.value("sunrise").toArray().at(0).toVariant().toLongLong();
+    m_sunset = daily.value("sunset").toArray().at(0).toVariant().toLongLong();
+
+    const auto dailyValue = [&daily](const char *name, int day) {
+        return daily.value(QLatin1String(name)).toArray().at(day).toDouble();
+    };
+    const QJsonArray hourTimes = hourly.value("time").toArray();
+    const QJsonArray hourCodes = hourly.value("weather_code").toArray();
+
+    m_forecasts.clear();
+    for (int day = 1; day < times.size(); ++day) {
+        if (!minTemperatures.at(day).isDouble() || !maxTemperatures.at(day).isDouble()) {
+            break; // no data for this day
+        }
+
+        // The weather at midday: the daily code of Open-Meteo is the worst one, even for a short shower at night
+        const qlonglong midday = times.at(day).toVariant().toLongLong() + 12 * 3600;
+        int wmoCode = -1;
+        for (int i = 0; i < hourTimes.size(); ++i) {
+            if (hourTimes.at(i).toVariant().toLongLong() == midday) {
+                wmoCode = hourCodes.at(i).toInt(-1);
+                break;
+            }
+        }
+        const Condition condition = conditionFromWmo(wmoCode);
+
+        Forecast f;
+        f.setDateTime(midday);
+        f.setMinTemperature(minTemperatures.at(day).toDouble() + KELVIN);
+        f.setMaxTemperature(maxTemperatures.at(day).toDouble() + KELVIN);
+        f.setWeatherCode(condition.code);
+        f.setDescription(QLatin1String(condition.description));
+        f.setWeatherIcon(iconName(condition, true));
+        f.setPrecipProbability(dailyValue("precipitation_probability_max", day) / 100.0);
+        f.setRainMMDay(toUint8(dailyValue("rain_sum", day) + dailyValue("showers_sum", day)));
+        f.setSnowMMDay(toUint8(dailyValue("snowfall_sum", day) / 0.7)); // 7 cm of snow are 10 mm of water
+        f.setWindMinSpeed(toUint8(dailyValue("wind_speed_10m_min", day)));
+        f.setWindMaxSpeed(toUint8(dailyValue("wind_speed_10m_max", day)));
+        f.setHumidity(toUint8(dailyValue("relative_humidity_2m_mean", day)));
+        f.setPressure(qRound(dailyValue("pressure_msl_mean", day)));
+        f.setClouds(toUint8(dailyValue("cloud_cover_mean", day)));
+        m_forecasts << f;
+    }
 }
 
 int CurrentWeather::weatherCode() const

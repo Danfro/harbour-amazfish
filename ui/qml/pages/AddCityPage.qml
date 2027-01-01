@@ -84,6 +84,17 @@ PagePL {
 
         }
 
+        // The licence of the data (CC BY 4.0) asks for this link
+        LabelPL {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: styler.themePaddingLarge
+            anchors.rightMargin: styler.themePaddingLarge
+            text: qsTr("Weather data by %1").arg("<a href=\"https://open-meteo.com/\">Open-Meteo.com</a>")
+            font.pixelSize: styler.themeFontSizeSmall
+            onLinkActivated: Qt.openUrlExternally(link)
+        }
+
         SearchFieldPL {
             id: searchField
             width: parent.width

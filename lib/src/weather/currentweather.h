@@ -34,10 +34,12 @@
 
 #include "city.h"
 
+class QJsonObject;
 class QNetworkReply;
 class QNetworkAccessManager;
 
-// Units as OpenWeatherMap 2.5 sends them without "units": openweathermap.org/current, openweathermap.org/forecast5
+// The data comes from Open-Meteo. Temperatures are in Kelvin, weather codes and icons are the ones of OpenWeatherMap:
+// openweathermap.org/weather-conditions
 class CurrentWeather : public QObject
 {
     Q_OBJECT
@@ -94,7 +96,7 @@ public:
         void setWindDirection(uint8_t newWindDirection);
 
     private:
-        qreal m_precipProbability = 0; // 0..1 (pop)
+        qreal m_precipProbability = 0; // 0..1
         qreal m_temperature = 0;
         qreal m_minTemperature = 0; // K
         qreal m_maxTemperature = 0; // K
@@ -113,10 +115,7 @@ public:
        
     };
 
-    // One entry of the API's forecast list. The API has no hourly resolution:
-    // consecutive entries are 3 hours apart. The daily fold in handleForecast()
-    // keeps only day extremes and the midday description, so this holds what
-    // the fold throws away.
+    // One hour of the forecast. The first one is midnight of today.
     class Hour {
 
     public:
@@ -153,8 +152,6 @@ public:
 
     City * city() const;
     Q_INVOKABLE void setCity(City *city);
-    QString language() const;
-    void setLanguage(const QString &language);
 
     Q_PROPERTY(qreal temperature READ temperature NOTIFY ready)
     Q_PROPERTY(qreal minTemperature READ minTemperature NOTIFY ready)
@@ -194,18 +191,16 @@ signals:
     void ready();
 
 private:
-    void handleCurrent(const QByteArray &reply);
-    void handleForecast(const QByteArray &reply);
+    void request();
+    bool handleReply(const QByteArray &reply);
+    void handleHourly(const QJsonObject &hourly);
+    void handleDaily(const QJsonObject &daily, const QJsonObject &hourly);
 
-    Q_SLOT void slotFinishedCurrent();
-    Q_SLOT void slotFinishedForecast();
-
-    void request(const QString &connection, const QVariantMap &arguments);
+    Q_SLOT void slotFinished();
 
     QNetworkAccessManager *network = nullptr;
     QNetworkReply *m_reply = nullptr;
     City *m_city = nullptr;
-    QString m_language;
 
     qreal m_temperature = 0; // K
     qreal m_minTemperature = 0; // K
